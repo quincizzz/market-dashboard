@@ -1,13 +1,14 @@
-from pathlib import Path
 import math
+from pathlib import Path
 
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-BASE_DIR = Path(__file__).resolve().parents[1]
-DATA_DIR = BASE_DIR / "底稿"
-TARGET_INDUSTRIES = ["煤炭", "公用事业", "银行", "钢铁", "交通运输"]
+BASE_DIR = Path(__file__).resolve().parent
+DATA_DIR = BASE_DIR / "data"
+TEMPERATURE_ORDER = ["中证红利", "红利低波", "300红利低波", "800红利低波"]
+L1_ORDER = ["煤炭", "公用事业", "银行", "钢铁", "交通运输"]
 PCT_COLUMNS = {
     "PCT_AMT": "成交额",
     "PCT_TO": "换手率",
@@ -17,12 +18,6 @@ PCT_COLUMNS = {
     "PCT_MAIN_NET": "主力资金净流入",
     "PCT_ANALYST": "分析师评级",
 }
-HISTORY_FIELDS = {
-    "一周前温度": "一周前",
-    "1个月前温度": "1个月前",
-    "6个月前温度": "6个月前",
-    "1年前温度": "1年前",
-}
 TEMPERATURE_COLORS = {
     "过冷": "#2f80ed",
     "偏冷": "#56a8e8",
@@ -31,7 +26,7 @@ TEMPERATURE_COLORS = {
     "过热": "#df5b57",
 }
 
-st.set_page_config(page_title="市场温度与行业拥挤度", page_icon="◉", layout="wide")
+st.set_page_config(page_title="红利温度与行业拥挤度", page_icon="◉", layout="wide")
 st.markdown(
     """
     <style>
@@ -39,29 +34,36 @@ st.markdown(
     :root { --ink: #14243b; --muted: #748094; --line: #e7ebf0; }
     .stApp { background: #f5f7fa; color: var(--ink); font-family: 'Noto Sans SC', sans-serif; }
     [data-testid="stHeader"] { background: rgba(245,247,250,.8); }
-    [data-testid="stMainBlockContainer"] { max-width: 1440px; padding-top: 2rem; }
-    h1, h2, h3 { color: var(--ink); letter-spacing: -.02em; }
+    [data-testid="stMainBlockContainer"] { max-width: 1500px; padding-top: 2rem; }
+    h1, h2, h3, h4 { color: var(--ink); letter-spacing: -.02em; }
+    h1 { font-size: 32px !important; }
+    h2 { font-size: 27px !important; }
+    h3 { font-size: 23px !important; }
+    h4 { font-size: 20px !important; }
     .hero { background: linear-gradient(120deg, #13253f 0%, #1e4265 100%); color: white;
             padding: 26px 30px; border-radius: 18px; margin-bottom: 18px;
             box-shadow: 0 12px 30px rgba(20,36,59,.10); }
-    .hero-title { font-size: 28px; font-weight: 700; }
-    .hero-subtitle { color: #c9d5e3; font-size: 13px; margin-top: 7px; }
-    .panel { background: white; border: 1px solid var(--line); border-radius: 16px;
-             padding: 20px 22px; box-shadow: 0 4px 16px rgba(20,36,59,.035); }
-    .section-kicker { color: #718096; font-size: 12px; font-weight: 600; letter-spacing: .12em; }
-    .industry-card { background: white; border: 1px solid var(--line); border-radius: 14px;
-                     padding: 18px 16px; min-height: 142px; }
-    .industry-name { color: var(--muted); font-size: 14px; font-weight: 600; }
-    .industry-value { color: var(--ink); font-size: 30px; font-weight: 700; margin: 8px 0; }
+    .hero-title { font-size: 32px; font-weight: 700; }
+    .section-kicker { color: #5d6b7e; font-size: 14px; font-weight: 600; letter-spacing: .06em; }
+    .temperature-card, .industry-card { background: white; border: 1px solid var(--line); border-radius: 14px;
+                     padding: 17px 16px; min-height: 132px; }
+    .card-name { color: #536176; font-size: 16px; font-weight: 600; }
+    .card-value { color: var(--ink); font-size: 30px; font-weight: 700; margin: 8px 0 5px; }
+    .card-change { color: var(--muted); font-size: 12px; margin-top: 8px; }
     .status-pill { display: inline-block; color: white; border-radius: 20px;
                    padding: 3px 11px; font-size: 12px; font-weight: 600; }
     .note { color: var(--muted); font-size: 12px; line-height: 1.7; }
     div[data-testid="stMetric"] { background: white; border: 1px solid var(--line);
-                                  border-radius: 12px; padding: 14px 16px; }
+                                  border-radius: 12px; padding: 13px 14px; }
     .stTabs [data-baseweb="tab-list"] { gap: 8px; background: transparent; }
-    .stTabs [data-baseweb="tab"] { background: #e9edf2; border-radius: 9px;
-                                    padding: 8px 22px; color: #536176; }
+    .stTabs [data-baseweb="tab"], .stTabs [data-testid="stTab"] { background: #e9edf2; border-radius: 9px;
+                                    padding: 10px 24px; color: #536176; }
+    .stTabs [data-baseweb="tab"] *, .stTabs [data-testid="stTab"] * { font-size: 20px !important; font-weight: 600 !important; }
     .stTabs [aria-selected="true"] { background: #173554; color: white; }
+    [data-testid="stWidgetLabel"] p { font-size: 19px; font-weight: 650; color: var(--ink); }
+    [data-testid="stRadio"] [role="radiogroup"] label p { font-size: 18px; font-weight: 500; }
+    [data-testid="stSelectbox"] [data-baseweb="select"] * { font-size: 17px; }
+    [data-testid="stExpander"] summary p { font-size: 18px; font-weight: 600; }
     </style>
     """,
     unsafe_allow_html=True,
@@ -83,10 +85,30 @@ def fmt(value, digits=2):
     return "—" if number is None else f"{number:.{digits}f}"
 
 
+def fmt_pct(value, digits=2):
+    number = as_float(value)
+    return "—" if number is None else f"{number * 100:.{digits}f}%"
+
+
+def signed(value, digits=2):
+    number = as_float(value)
+    return "—" if number is None else f"{number:+.{digits}f}"
+
+
 def format_date(value):
-    if value is None or value == "":
+    if value is None or value == "" or pd.isna(value):
         return "—"
     return pd.to_datetime(value).strftime("%Y-%m-%d")
+
+
+@st.cache_data(show_spinner=False)
+def load_csv(file_name, modified_time):
+    return pd.read_csv(DATA_DIR / file_name, low_memory=False)
+
+
+def get_csv(file_name):
+    path = DATA_DIR / file_name
+    return load_csv(file_name, path.stat().st_mtime)
 
 
 def apply_light_layout(fig, height=340):
@@ -101,77 +123,15 @@ def apply_light_layout(fig, height=340):
     return fig
 
 
-@st.cache_data(show_spinner=False)
-def load_temperature_file(file_path, modified_time):
-    path = Path(file_path)
-    snapshot_frame = pd.read_excel(path, sheet_name="最新快照")
-    snapshot = dict(zip(snapshot_frame["指标"], snapshot_frame["数值"]))
-
-    parameter_frame = pd.read_excel(path, sheet_name="口径与参数")
-    parameters = dict(zip(parameter_frame["项目"], parameter_frame["说明"]))
-    index_name = str(parameters.get("信号标的") or path.stem.replace("红利温度计_温度底稿_", ""))
-
-    daily = pd.read_excel(path, sheet_name="温度日报")
-    daily["日期"] = pd.to_datetime(daily["日期"], errors="coerce")
-    numeric_columns = [column for column in daily.columns if column not in ["日期", "标签"]]
-    daily[numeric_columns] = daily[numeric_columns].apply(pd.to_numeric, errors="coerce")
-    daily = daily.dropna(subset=["日期", "温度"]).sort_values("日期").reset_index(drop=True)
-    return {
-        "index_name": index_name,
-        "snapshot": snapshot,
-        "parameters": parameters,
-        "daily": daily,
-        "file_name": path.name,
-        "modified_time": modified_time,
-    }
-
-
-@st.cache_data(show_spinner=False)
-def load_industry_file(file_path, modified_time):
-    path = Path(file_path)
-    relpos = pd.read_excel(path, sheet_name="RELPOS")
-    relpos = relpos.rename(columns={relpos.columns[0]: "日期"})
-    relpos["日期"] = pd.to_datetime(relpos["日期"], errors="coerce")
-    available = [name for name in TARGET_INDUSTRIES if name in relpos.columns]
-    relpos[available] = relpos[available].apply(pd.to_numeric, errors="coerce")
-    relpos = relpos.dropna(subset=["日期"]).sort_values("日期").reset_index(drop=True)
-
-    pct = pd.read_excel(path, sheet_name="PCT_ALL")
-    pct["DateTD"] = pd.to_datetime(pct["DateTD"], errors="coerce")
-    pct = pct[pct["IndName"].isin(TARGET_INDUSTRIES)].copy()
-    pct[list(PCT_COLUMNS)] = pct[list(PCT_COLUMNS)].apply(pd.to_numeric, errors="coerce")
-    pct = pct.dropna(subset=["DateTD"]).sort_values("DateTD").reset_index(drop=True)
-    return {"relpos": relpos, "pct": pct, "file_name": path.name, "modified_time": modified_time}
-
-
-def discover_temperature_files():
-    datasets = {}
-    for path in DATA_DIR.glob("红利温度计_温度底稿_*.xlsx"):
-        if path.name.startswith("~$"):
-            continue
-        modified_time = path.stat().st_mtime
-        dataset = load_temperature_file(str(path), modified_time)
-        current = datasets.get(dataset["index_name"])
-        candidate_date = pd.to_datetime(dataset["snapshot"].get("数据截至"), errors="coerce")
-        current_date = pd.to_datetime(current["snapshot"].get("数据截至"), errors="coerce") if current else pd.NaT
-        if current is None or pd.isna(current_date) or candidate_date > current_date:
-            datasets[dataset["index_name"]] = dataset
-        elif candidate_date == current_date and modified_time > current["modified_time"]:
-            datasets[dataset["index_name"]] = dataset
-    return datasets
-
-
-def discover_industry_file():
-    candidates = []
-    for path in DATA_DIR.glob("crowding_panel_*.xlsx"):
-        if path.name.startswith("~$"):
-            continue
-        dataset = load_industry_file(str(path), path.stat().st_mtime)
-        valid_dates = dataset["relpos"].dropna(subset=TARGET_INDUSTRIES, how="all")["日期"]
-        candidates.append((valid_dates.max() if not valid_dates.empty else pd.NaT, path.stat().st_mtime, dataset))
-    if not candidates:
-        return None
-    return max(candidates, key=lambda item: (item[0], item[1]))[2]
+def crowding_status(value):
+    number = as_float(value)
+    if number is None:
+        return "暂无数据", "#9aa4b2"
+    if number > 1:
+        return "过热", "#df5b57"
+    if number < 0:
+        return "过冷", "#2f80ed"
+    return "正常", "#6b7280"
 
 
 def temperature_gauge(value, label):
@@ -197,7 +157,7 @@ def temperature_gauge(value, label):
             },
         )
     )
-    fig.update_layout(height=265, margin=dict(l=30, r=30, t=24, b=10), paper_bgcolor="rgba(0,0,0,0)")
+    fig.update_layout(height=260, margin=dict(l=30, r=30, t=24, b=10), paper_bgcolor="rgba(0,0,0,0)")
     return fig
 
 
@@ -217,60 +177,101 @@ def component_bar(title, value):
     )
     fig.update_xaxes(range=[0, 100], showgrid=False, showticklabels=False)
     fig.update_yaxes(showticklabels=False)
-    fig.update_layout(height=48, margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", showlegend=False)
+    fig.update_layout(height=46, margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", showlegend=False)
     return fig
 
 
-def crowding_status(value):
-    number = as_float(value)
-    if number is None:
-        return "暂无数据", "#9aa4b2"
-    if number > 1:
-        return "过热", "#df5b57"
-    if number < 0:
-        return "过冷", "#2f80ed"
-    return "正常", "#6b7280"
+def subindicator_bar(row):
+    values = [as_float(row[field]) for field in PCT_COLUMNS]
+    names = list(PCT_COLUMNS.values())
+    fig = go.Figure(
+        go.Bar(
+            x=[value if value is not None else 0 for value in values],
+            y=names,
+            orientation="h",
+            marker_color=["#315f86" if value is not None else "#d9dee5" for value in values],
+            text=[fmt(value, 1) if value is not None else "暂无" for value in values],
+            textposition="inside",
+            textfont=dict(color="white", size=12),
+            hovertemplate="%{y}: %{text}<extra></extra>",
+        )
+    )
+    fig.update_xaxes(range=[0, 100], title="历史分位（%）", gridcolor="#edf0f4")
+    fig.update_yaxes(autorange="reversed", title="")
+    return apply_light_layout(fig, 350)
 
 
-def render_temperature(dataset):
-    snapshot = dataset["snapshot"]
-    daily = dataset["daily"]
-    index_name = dataset["index_name"]
-    data_date = snapshot.get("数据截至")
-    temperature = as_float(snapshot.get("当前温度"))
-    label = str(snapshot.get("温度标签") or "—")
+def crowding_history_chart(history, value_column, height=350):
+    fig = go.Figure()
+    if value_column == "RELPOS":
+        fig.add_hrect(y0=0, y1=1, fillcolor="#7b8794", opacity=0.045, line_width=0)
+        fig.add_hline(y=0, line_dash="dot", line_color="#6ea6d5", annotation_text="0 · 过冷线")
+        fig.add_hline(y=1, line_dash="dot", line_color="#d98c88", annotation_text="1 · 过热线")
+    fig.add_trace(
+        go.Scatter(
+            x=history["日期"],
+            y=history[value_column],
+            mode="lines",
+            line=dict(color="#214f76", width=2.2),
+            name=value_column,
+            hovertemplate="%{x|%Y-%m-%d}<br>" + value_column + " %{y:.3f}<extra></extra>",
+        )
+    )
+    fig.update_yaxes(title=value_column, gridcolor="#edf0f4")
+    fig.update_xaxes(title="", gridcolor="#edf0f4")
+    return apply_light_layout(fig, height)
 
-    st.markdown(f"<div class='section-kicker'>INDEX TEMPERATURE · {format_date(data_date)}</div>", unsafe_allow_html=True)
-    st.subheader(f"{index_name} · 当前温度")
+
+def render_temperature():
+    snapshot = get_csv("temperature_snapshot.csv")
+    daily = get_csv("temperature_daily.csv.gz")
+    snapshot["日期"] = pd.to_datetime(snapshot["日期"], errors="coerce")
+    daily["日期"] = pd.to_datetime(daily["日期"], errors="coerce")
+
+    data_date = snapshot["日期"].max()
+    st.markdown(f"<div class='section-kicker'>DIVIDEND INDEX TEMPERATURE · {format_date(data_date)}</div>", unsafe_allow_html=True)
+    st.subheader("红利指数温度总览")
+    columns = st.columns(4)
+    for column, name in zip(columns, TEMPERATURE_ORDER):
+        row = snapshot[snapshot["指数"] == name].iloc[0]
+        label = str(row["标签"])
+        color = TEMPERATURE_COLORS.get(label, "#6b7280")
+        change = as_float(row["温度"]) - as_float(row["1个月前温度"])
+        with column:
+            st.markdown(
+                f"<div class='temperature-card'><div class='card-name'>{name}</div>"
+                f"<div class='card-value'>{fmt(row['温度'])}</div>"
+                f"<span class='status-pill' style='background:{color}'>{label}</span>"
+                f"<div class='card-change'>较1个月前 {signed(change)}</div></div>",
+                unsafe_allow_html=True,
+            )
+
+    st.markdown("#### 单指数明细")
+    selected = st.selectbox("选择指数", TEMPERATURE_ORDER, key="temperature_index")
+    row = snapshot[snapshot["指数"] == selected].iloc[0]
     left, right = st.columns([1.05, 1.4], gap="large")
     with left:
         with st.container(border=True):
-            st.plotly_chart(temperature_gauge(temperature, label), width="stretch", config={"displayModeBar": False})
-            color = TEMPERATURE_COLORS.get(label, "#6b7280")
+            st.plotly_chart(temperature_gauge(row["温度"], row["标签"]), width="stretch", config={"displayModeBar": False})
+            color = TEMPERATURE_COLORS.get(str(row["标签"]), "#6b7280")
             st.markdown(
-                f"<div style='text-align:center;margin-top:-20px;padding-bottom:12px'><span class='status-pill' style='background:{color}'>{label}</span></div>",
+                f"<div style='text-align:center;margin-top:-20px;padding-bottom:12px'><span class='status-pill' style='background:{color}'>{row['标签']}</span></div>",
                 unsafe_allow_html=True,
             )
     with right:
         with st.container(border=True):
             st.markdown("**三个分项**")
-            for title, field in [("估值", "估值"), ("拥挤度", "拥挤度"), ("情绪", "情绪")]:
-                value = snapshot.get(field)
-                st.markdown(f"<div style='display:flex;justify-content:space-between;margin-top:12px'><span>{title}</span><b>{fmt(value)}</b></div>", unsafe_allow_html=True)
-                st.plotly_chart(component_bar(title, value), width="stretch", config={"displayModeBar": False})
+            for title in ["估值", "拥挤度", "情绪"]:
+                st.markdown(f"<div style='display:flex;justify-content:space-between;margin-top:12px'><span>{title}</span><b>{fmt(row[title])}</b></div>", unsafe_allow_html=True)
+                st.plotly_chart(component_bar(title, row[title]), width="stretch", config={"displayModeBar": False})
             st.markdown("<div class='note'>温度 =（估值度 + 情绪度 + 拥挤度）/ 3。估值维度反向处理，ERP越高代表越便宜、温度越低。</div>", unsafe_allow_html=True)
 
-    st.markdown("#### 历史温度")
     columns = st.columns(4)
-    for column, (field, title) in zip(columns, HISTORY_FIELDS.items()):
-        column.metric(title, fmt(snapshot.get(field)))
+    for column, field, title in zip(columns, ["一周前温度", "1个月前温度", "6个月前温度", "1年前温度"], ["一周前", "1个月前", "6个月前", "1年前"]):
+        column.metric(title, fmt(row[field]))
 
-    st.markdown("#### 温度历史走势")
-    if daily.empty:
-        st.info("温度日报中暂无有效历史数据。")
-        return
-    range_name = st.radio("历史区间", ["近一年", "全部有效区间"], horizontal=True, key=f"temperature_range_{index_name}")
-    history = daily.copy()
+    history = daily[daily["指数"] == selected].copy().sort_values("日期")
+    range_name = st.radio("历史区间", ["近一年", "全部有效区间"], horizontal=True, key="temperature_history_range")
     if range_name == "近一年":
         history = history[history["日期"] >= history["日期"].max() - pd.DateOffset(years=1)]
     fig = go.Figure()
@@ -284,118 +285,181 @@ def render_temperature(dataset):
     st.plotly_chart(apply_light_layout(fig, 380), width="stretch", config={"displayModeBar": False})
 
 
-def render_industry(dataset):
-    relpos = dataset["relpos"]
-    pct = dataset["pct"]
-    valid_relpos = relpos.dropna(subset=TARGET_INDUSTRIES, how="all")
-    if valid_relpos.empty:
-        st.info("行业底稿中暂无有效综合拥挤度。")
-        return
-    data_date = valid_relpos["日期"].max()
-    latest = valid_relpos[valid_relpos["日期"] == data_date].iloc[-1]
+def render_l1():
+    relpos = get_csv("l1_relpos.csv.gz")
+    pct = get_csv("l1_pct_latest.csv")
+    relpos["日期"] = pd.to_datetime(relpos["日期"], errors="coerce")
+    pct["日期"] = pd.to_datetime(pct["日期"], errors="coerce")
+    valid = relpos.dropna(subset=L1_ORDER, how="all")
+    data_date = valid["日期"].max()
+    latest = valid[valid["日期"] == data_date].iloc[-1]
 
-    st.markdown(f"<div class='section-kicker'>INDUSTRY CROWDING · {data_date:%Y-%m-%d}</div>", unsafe_allow_html=True)
-    st.subheader("五个行业 · 综合拥挤度")
+    st.caption(f"一级行业底稿日期：{format_date(data_date)}。一级指标直接读取一级底稿，不用二级行业平均代替。")
     columns = st.columns(5)
-    for column, industry in zip(columns, TARGET_INDUSTRIES):
-        value = as_float(latest.get(industry))
+    for column, industry in zip(columns, L1_ORDER):
+        value = latest[industry]
         status, color = crowding_status(value)
         with column:
             st.markdown(
-                f"<div class='industry-card'><div class='industry-name'>{industry}</div>"
-                f"<div class='industry-value'>{fmt(value, 3)}</div>"
+                f"<div class='industry-card'><div class='card-name'>{industry}</div>"
+                f"<div class='card-value'>{fmt(value, 3)}</div>"
                 f"<span class='status-pill' style='background:{color}'>{status}</span>"
-                f"<div class='note' style='margin-top:9px'>RELPOS 相对位置</div></div>",
+                f"<div class='card-change'>RELPOS 相对位置</div></div>",
                 unsafe_allow_html=True,
             )
-    st.markdown("<div class='note' style='margin:12px 0 20px'>RELPOS &lt; 0 为过冷，0—1 为正常连续区间，&gt; 1 为过热。综合值直接取底稿，不在页面重新合成。</div>", unsafe_allow_html=True)
 
-    st.markdown("#### 七项子指标总表")
-    latest_pct_rows = []
-    for industry in TARGET_INDUSTRIES:
-        industry_rows = pct[(pct["IndName"] == industry) & (pct["DateTD"] <= data_date)]
-        row = {"行业": industry}
-        if not industry_rows.empty:
-            latest_pct = industry_rows.iloc[-1]
-            row.update({title: latest_pct[field] for field, title in PCT_COLUMNS.items()})
-        latest_pct_rows.append(row)
-    pct_table = pd.DataFrame(latest_pct_rows).set_index("行业")
-    pct_display = pct_table.map(lambda value: fmt(value, 1))
-    st.dataframe(pct_display, width="stretch")
+    st.markdown("#### 七项子指标")
+    pct_table = pct.set_index("行业").reindex(L1_ORDER)[list(PCT_COLUMNS)].rename(columns=PCT_COLUMNS)
+    st.dataframe(pct_table.map(lambda value: fmt(value, 1)), width="stretch")
 
-    st.markdown("#### 单行业明细")
-    selected = st.selectbox("选择行业", TARGET_INDUSTRIES, label_visibility="collapsed")
-    selected_rows = pct[(pct["IndName"] == selected) & (pct["DateTD"] <= data_date)]
+    selected = st.selectbox("选择一级行业查看明细", L1_ORDER, key="l1_industry")
+    selected_pct = pct[pct["行业"] == selected].iloc[-1]
     left, right = st.columns([1, 1.35], gap="large")
     with left:
         st.markdown(f"**{selected} · 七项分位**")
-        if selected_rows.empty:
-            st.info("暂无子指标数据。")
-        else:
-            selected_pct = selected_rows.iloc[-1]
-            values = [as_float(selected_pct[field]) for field in PCT_COLUMNS]
-            names = list(PCT_COLUMNS.values())
-            fig = go.Figure(
-                go.Bar(
-                    x=[value if value is not None else 0 for value in values],
-                    y=names,
-                    orientation="h",
-                    marker_color=["#315f86" if value is not None else "#d9dee5" for value in values],
-                    text=[fmt(value, 1) if value is not None else "暂无" for value in values],
-                    textposition="inside",
-                    textfont=dict(color="white", size=12),
-                    hovertemplate="%{y}: %{text}<extra></extra>",
-                )
-            )
-            fig.update_xaxes(range=[0, 100], title="历史分位（%）", gridcolor="#edf0f4")
-            fig.update_yaxes(autorange="reversed", title="")
-            st.plotly_chart(apply_light_layout(fig, 350), width="stretch", config={"displayModeBar": False})
-            st.caption(f"子指标日期：{selected_rows['DateTD'].max():%Y-%m-%d}；空值不按 0 处理。")
+        st.plotly_chart(subindicator_bar(selected_pct), width="stretch", config={"displayModeBar": False})
     with right:
-        st.markdown(f"**{selected} · 综合拥挤度历史**")
-        history = relpos[["日期", selected]].dropna()
+        st.markdown(f"**{selected} · RELPOS历史**")
+        history = relpos[["日期", selected]].dropna().rename(columns={selected: "RELPOS"})
         history = history[history["日期"] >= history["日期"].max() - pd.DateOffset(years=1)]
-        fig = go.Figure()
-        fig.add_hrect(y0=0, y1=1, fillcolor="#7b8794", opacity=0.045, line_width=0)
-        fig.add_hline(y=0, line_dash="dot", line_color="#6ea6d5", annotation_text="0 · 过冷线")
-        fig.add_hline(y=1, line_dash="dot", line_color="#d98c88", annotation_text="1 · 过热线")
-        fig.add_trace(go.Scatter(x=history["日期"], y=history[selected], mode="lines", line=dict(color="#214f76", width=2.2), name=selected, hovertemplate="%{x|%Y-%m-%d}<br>RELPOS %{y:.3f}<extra></extra>"))
-        fig.update_yaxes(title="RELPOS", gridcolor="#edf0f4")
-        fig.update_xaxes(title="", gridcolor="#edf0f4")
-        st.plotly_chart(apply_light_layout(fig, 350), width="stretch", config={"displayModeBar": False})
+        st.plotly_chart(crowding_history_chart(history, "RELPOS"), width="stretch", config={"displayModeBar": False})
+
+
+def sw2_display_table(frame):
+    table = pd.DataFrame({
+        "一级行业": frame["一级行业名称"],
+        "二级行业": frame["二级行业名称"],
+        "RELPOS": frame["RELPOS"],
+        "状态": frame["RELPOS"].map(lambda value: crowding_status(value)[0]),
+        "20日变化": frame["RELPOS_CHG1M"],
+        "CROWD": frame["CROWD"],
+        "股息率（%）": frame["严格股息率中位数"] * 100,
+        "有效股票": frame.apply(lambda row: f"{int(row['严格有效股票数'])}/{int(row['严格成分股数'])}", axis=1),
+        "覆盖率（%）": frame["严格覆盖率"] * 100,
+    })
+    table["样本提示"] = frame.apply(
+        lambda row: "、".join(
+            (["数量<10"] if row["严格有效股票数"] < 10 else [])
+            + (["覆盖<50%"] if row["严格覆盖率"] < 0.5 else [])
+        ), axis=1)
+    table["RELPOS"] = table["RELPOS"].round(3)
+    table["20日变化"] = table["20日变化"].round(3)
+    table["CROWD"] = table["CROWD"].round(2)
+    table["股息率（%）"] = table["股息率（%）"].round(2)
+    table["覆盖率（%）"] = table["覆盖率（%）"].round(1)
+    return table
+
+
+def render_sw2_stocks(stocks, code, industry_name):
+    industry_stocks = stocks[stocks["二级行业代码"] == code].copy()
+    with st.expander(f"{industry_name} · 股息率样本与剔除明细"):
+        scope = st.radio("股票范围", ["严格口径入选", "其余成分股"], horizontal=True, key=f"sw2_stock_scope_{code}")
+        if scope == "严格口径入选":
+            selected = industry_stocks[industry_stocks["严格口径入选"] == 1]
+        else:
+            selected = industry_stocks[industry_stocks["严格口径入选"] != 1]
+        display = pd.DataFrame({
+            "股票代码": selected["股票代码"],
+            "股票名称": selected["股票名称"],
+            "PE": selected["PE"],
+            "三年平均分红率（%）": selected["三年平均分红率"] * 100,
+            "估算股息率（%）": selected["估算股息率"] * 100,
+            "剔除原因": selected["严格口径剔除原因"].fillna(""),
+        })
+        st.dataframe(display, hide_index=True, width="stretch")
+
+
+def render_sw2():
+    latest = get_csv("sw2_latest.csv")
+    history = get_csv("sw2_history.csv.gz")
+    stocks = get_csv("sw2_dividend_stocks.csv")
+    latest["日期"] = pd.to_datetime(latest["日期"], errors="coerce")
+    history["日期"] = pd.to_datetime(history["日期"], errors="coerce")
+    latest["二级行业代码"] = latest["二级行业代码"].astype(str)
+    history["二级行业代码"] = history["二级行业代码"].astype(str)
+    stocks["二级行业代码"] = stocks["二级行业代码"].astype(str)
+
+    data_date = latest["日期"].max()
+    st.caption(f"二级行业拥挤度与股息率日期：{format_date(data_date)}。股息率为最新截面，不展示历史曲线。")
+    filter_col, sort_col = st.columns([1, 1])
+    with filter_col:
+        parent = st.selectbox("一级行业筛选", ["全部"] + L1_ORDER, key="sw2_parent_filter")
+    with sort_col:
+        sort_name = st.selectbox("排序", ["按行业分类", "拥挤度从高到低", "股息率从高到低"], key="sw2_sort")
+    filtered = latest.copy()
+    if parent != "全部":
+        filtered = filtered[filtered["一级行业名称"] == parent]
+    if sort_name == "拥挤度从高到低":
+        filtered = filtered.sort_values("RELPOS", ascending=False)
+    elif sort_name == "股息率从高到低":
+        filtered = filtered.sort_values("严格股息率中位数", ascending=False)
+    else:
+        filtered = filtered.sort_values(["一级行业名称", "二级行业代码"], key=lambda s: s.map({name: i for i, name in enumerate(L1_ORDER)}) if s.name == "一级行业名称" else s)
+    st.dataframe(
+        sw2_display_table(filtered),
+        hide_index=True,
+        width="stretch",
+        column_config={
+            "RELPOS": st.column_config.NumberColumn(format="%.3f"),
+            "20日变化": st.column_config.NumberColumn(format="%.3f"),
+            "CROWD": st.column_config.NumberColumn(format="%.2f"),
+            "股息率（%）": st.column_config.NumberColumn(format="%.2f"),
+            "覆盖率（%）": st.column_config.NumberColumn(format="%.1f"),
+        },
+    )
+    st.markdown("<div class='note'>RELPOS &lt; 0 为过冷，0—1 为正常连续区间，&gt; 1 为过热；20日变化为20个交易日变化。有效股票不足10只或覆盖率不足50%时给出样本提示。</div>", unsafe_allow_html=True)
+
+    latest = latest.assign(行业标签=latest["一级行业名称"] + "｜" + latest["二级行业名称"])
+    selected_label = st.selectbox("选择二级行业查看明细", latest["行业标签"].tolist(), key="sw2_industry")
+    row = latest[latest["行业标签"] == selected_label].iloc[0]
+    code = row["二级行业代码"]
+    industry_name = row["二级行业名称"]
+
+    metrics = st.columns(5)
+    metrics[0].metric(f"RELPOS · {crowding_status(row['RELPOS'])[0]}", fmt(row["RELPOS"], 3))
+    metrics[1].metric("20日变化", signed(row["RELPOS_CHG1M"], 3))
+    metrics[2].metric("CROWD", fmt(row["CROWD"], 2))
+    metrics[3].metric("估算股息率中位数", fmt_pct(row["严格股息率中位数"]))
+    metrics[4].metric("有效股票", f"{int(row['严格有效股票数'])}/{int(row['严格成分股数'])}")
+    metrics[4].caption(f"覆盖率 {fmt_pct(row['严格覆盖率'], 1)}")
+    if row["严格有效股票数"] < 10 or row["严格覆盖率"] < 0.5:
+        st.warning(f"{industry_name}股息率样本偏低：{int(row['严格有效股票数'])}只有效股票，覆盖率{fmt_pct(row['严格覆盖率'], 1)}。行业中位数代表性有限。")
+
+    st.markdown("<div class='note'>严格股息率：最近三个年度每年归母净利润&gt;0、现金分红&gt;0，且当日有收盘价、PE&gt;0；个股估算股息率 = 三年平均分红率 ÷ PE，行业取中位数。</div>", unsafe_allow_html=True)
+    left, right = st.columns([1, 1.35], gap="large")
+    with left:
+        st.markdown(f"**{industry_name} · 七项分位**")
+        st.plotly_chart(subindicator_bar(row), width="stretch", config={"displayModeBar": False})
+    with right:
+        st.markdown(f"**{industry_name} · 拥挤度历史**")
+        industry_history = history[history["二级行业代码"] == code].copy().sort_values("日期")
+        field = st.radio("指标", ["RELPOS", "CROWD"], horizontal=True, key=f"sw2_field_{code}")
+        range_name = st.radio("区间", ["近一年", "全部有效区间"], horizontal=True, key=f"sw2_range_{code}")
+        if range_name == "近一年":
+            industry_history = industry_history[industry_history["日期"] >= industry_history["日期"].max() - pd.DateOffset(years=1)]
+        industry_history = industry_history.dropna(subset=[field])
+        st.plotly_chart(crowding_history_chart(industry_history, field), width="stretch", config={"displayModeBar": False})
+
+    st.caption(f"原口径：{int(row['原口径有效股票数'])}只，中位数{fmt_pct(row['原口径股息率中位数'])}；严格口径均值：{fmt_pct(row['严格股息率均值'])}。")
+    render_sw2_stocks(stocks, code, industry_name)
 
 
 def main():
-    st.markdown(
-        """
-        <div class='hero'>
-          <div class='hero-title'>市场温度与行业拥挤度</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+    st.markdown("<div class='hero'><div class='hero-title'>红利温度与行业拥挤度</div></div>", unsafe_allow_html=True)
     if not DATA_DIR.exists():
-        st.error(f"未找到底稿目录：{DATA_DIR}")
+        st.error(f"未找到数据目录：{DATA_DIR}，请先运行 prepare_data.py。")
         st.stop()
 
-    temperature_tab, industry_tab = st.tabs(["指数温度计", "行业拥挤度"])
+    temperature_tab, industry_tab = st.tabs(["红利指数温度计", "行业拥挤度"])
     with temperature_tab:
-        datasets = discover_temperature_files()
-        if not datasets:
-            st.warning("底稿目录中未找到红利温度计文件。")
-        else:
-            preferred_order = ["沪深300", "中证红利", "红利低波"]
-            names = sorted(datasets, key=lambda name: (preferred_order.index(name) if name in preferred_order else 99, name))
-            selected_index = st.selectbox("选择指数", names)
-            render_temperature(datasets[selected_index])
+        render_temperature()
     with industry_tab:
-        dataset = discover_industry_file()
-        if dataset is None:
-            st.warning("底稿目录中未找到 crowding_panel 文件。")
+        level = st.radio("行业层级", ["一级行业", "二级行业"], index=1, horizontal=True, key="industry_level")
+        if level == "一级行业":
+            render_l1()
         else:
-            render_industry(dataset)
-            with st.expander("数据来源"):
-                st.code(dataset["file_name"])
+            render_sw2()
+    st.caption("数据来源：聚源")
 
 
 if __name__ == "__main__":
