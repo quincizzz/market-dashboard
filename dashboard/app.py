@@ -294,7 +294,7 @@ def render_l1():
     data_date = valid["日期"].max()
     latest = valid[valid["日期"] == data_date].iloc[-1]
 
-    st.caption(f"一级行业底稿日期：{format_date(data_date)}。一级指标直接读取一级底稿，不用二级行业平均代替。")
+    st.caption(f"一级行业底稿日期：{format_date(data_date)}")
     columns = st.columns(5)
     for column, industry in zip(columns, L1_ORDER):
         value = latest[industry]
@@ -353,20 +353,36 @@ def sw2_display_table(frame):
 def render_sw2_stocks(stocks, code, industry_name):
     industry_stocks = stocks[stocks["二级行业代码"] == code].copy()
     with st.expander(f"{industry_name} · 股息率样本与剔除明细"):
-        scope = st.radio("股票范围", ["严格口径入选", "其余成分股"], horizontal=True, key=f"sw2_stock_scope_{code}")
-        if scope == "严格口径入选":
+        scope = st.radio("股票范围", ["入选成分股", "被剔除成分股"], horizontal=True, key=f"sw2_stock_scope_{code}")
+        if scope == "入选成分股":
             selected = industry_stocks[industry_stocks["严格口径入选"] == 1]
         else:
             selected = industry_stocks[industry_stocks["严格口径入选"] != 1]
         display = pd.DataFrame({
             "股票代码": selected["股票代码"],
-            "股票名称": selected["股票名称"],
+            "股票名称": selected["股票简称"],
             "PE": selected["PE"],
             "三年平均分红率（%）": selected["三年平均分红率"] * 100,
             "估算股息率（%）": selected["估算股息率"] * 100,
-            "剔除原因": selected["严格口径剔除原因"].fillna(""),
         })
-        st.dataframe(display, hide_index=True, width="stretch")
+        column_config = {
+            "股票代码": st.column_config.TextColumn(alignment="center", width=125, pinned=True),
+            "股票名称": st.column_config.TextColumn(width=135, pinned=True),
+            "PE": st.column_config.NumberColumn(format="%.4f", alignment="center", width=100),
+            "三年平均分红率（%）": st.column_config.NumberColumn(format="%.4f", alignment="center", width=185),
+            "估算股息率（%）": st.column_config.NumberColumn(format="%.4f", alignment="center", width=165),
+        }
+        if scope == "被剔除成分股":
+            display["剔除原因"] = selected["严格口径剔除原因"].fillna("")
+            column_config["剔除原因"] = st.column_config.TextColumn(width=460)
+        st.dataframe(
+            display,
+            hide_index=True,
+            width="stretch",
+            height=min(420, 42 + 36 * (len(display) + 1)),
+            row_height=36,
+            column_config=column_config,
+        )
 
 
 def render_sw2():
@@ -380,7 +396,8 @@ def render_sw2():
     stocks["二级行业代码"] = stocks["二级行业代码"].astype(str)
 
     data_date = latest["日期"].max()
-    st.caption(f"二级行业拥挤度与股息率日期：{format_date(data_date)}。股息率为最新截面，不展示历史曲线。")
+    dividend_date = pd.to_datetime(latest["股息率日期"], errors="coerce").max()
+    st.caption(f"二级行业拥挤度日期：{format_date(data_date)}；股息率日期：{format_date(dividend_date)}。股息率为最新截面，不展示历史曲线。")
     filter_col, sort_col = st.columns([1, 1])
     with filter_col:
         parent = st.selectbox("一级行业筛选", ["全部"] + L1_ORDER, key="sw2_parent_filter")
@@ -399,12 +416,18 @@ def render_sw2():
         sw2_display_table(filtered),
         hide_index=True,
         width="stretch",
+        row_height=36,
         column_config={
-            "RELPOS": st.column_config.NumberColumn(format="%.3f"),
-            "20日变化": st.column_config.NumberColumn(format="%.3f"),
-            "CROWD": st.column_config.NumberColumn(format="%.2f"),
-            "股息率（%）": st.column_config.NumberColumn(format="%.2f"),
-            "覆盖率（%）": st.column_config.NumberColumn(format="%.1f"),
+            "一级行业": st.column_config.TextColumn(width=110),
+            "二级行业": st.column_config.TextColumn(width=130),
+            "RELPOS": st.column_config.NumberColumn(format="%.3f", alignment="center", width=105),
+            "状态": st.column_config.TextColumn(width=80),
+            "20日变化": st.column_config.NumberColumn(format="%.3f", alignment="center", width=115),
+            "CROWD": st.column_config.NumberColumn(format="%.2f", alignment="center", width=100),
+            "股息率（%）": st.column_config.NumberColumn(format="%.2f", alignment="center", width=120),
+            "有效股票": st.column_config.TextColumn(alignment="center", width=110),
+            "覆盖率（%）": st.column_config.NumberColumn(format="%.1f", alignment="center", width=120),
+            "样本提示": st.column_config.TextColumn(width=220),
         },
     )
     st.markdown("<div class='note'>RELPOS &lt; 0 为过冷，0—1 为正常连续区间，&gt; 1 为过热；20日变化为20个交易日变化。有效股票不足10只或覆盖率不足50%时给出样本提示。</div>", unsafe_allow_html=True)
@@ -425,7 +448,7 @@ def render_sw2():
     if row["严格有效股票数"] < 10 or row["严格覆盖率"] < 0.5:
         st.warning(f"{industry_name}股息率样本偏低：{int(row['严格有效股票数'])}只有效股票，覆盖率{fmt_pct(row['严格覆盖率'], 1)}。行业中位数代表性有限。")
 
-    st.markdown("<div class='note'>严格股息率：最近三个年度每年归母净利润&gt;0、现金分红&gt;0，且当日有收盘价、PE&gt;0；个股估算股息率 = 三年平均分红率 ÷ PE，行业取中位数。</div>", unsafe_allow_html=True)
+    st.markdown("<div class='note'>筛选口径：最近三个年度每年归母净利润&gt;0、现金分红&gt;0，且当日有收盘价、PE&gt;0；个股估算股息率 = 三年平均分红率 ÷ PE，行业取中位数。</div>", unsafe_allow_html=True)
     left, right = st.columns([1, 1.35], gap="large")
     with left:
         st.markdown(f"**{industry_name} · 七项分位**")
@@ -440,7 +463,6 @@ def render_sw2():
         industry_history = industry_history.dropna(subset=[field])
         st.plotly_chart(crowding_history_chart(industry_history, field), width="stretch", config={"displayModeBar": False})
 
-    st.caption(f"原口径：{int(row['原口径有效股票数'])}只，中位数{fmt_pct(row['原口径股息率中位数'])}；严格口径均值：{fmt_pct(row['严格股息率均值'])}。")
     render_sw2_stocks(stocks, code, industry_name)
 
 
